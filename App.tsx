@@ -1,11 +1,15 @@
-
 import React, { useState, useEffect, useRef } from 'react';
 import { Header } from './components/Header';
 import { ChatHistory } from './components/ChatHistory';
 import { MessageInput } from './components/MessageInput';
-import type { Message } from './types';
+import { Sidebar } from './components/Sidebar';
+import type { Message, ChatSession } from './types';
 import { APP_TITLE } from './constants';
 import { GoogleGenAI, Chat, Part, Content } from "@google/genai";
+
+const LOCAL_STORAGE_SESSIONS_KEY = 'gemini-chat:sessions';
+const LOCAL_STORAGE_HISTORY_KEY = 'gemini-chat:history';
+
 
 // Helper function to convert a File to a base64 string
 const fileToBase64 = (file: File): Promise<string> =>
@@ -19,11 +23,35 @@ const fileToBase64 = (file: File): Promise<string> =>
     };
     reader.onerror = (error) => reject(error);
   });
+  
+const buildApiHistory = (msgs: Message[]): Content[] => {
+    return msgs.map(message => {
+      const parts: Part[] = [];
+      if (message.text) parts.push({ text: message.text });
+      if (message.fileData) {
+        parts.unshift({
+          inlineData: {
+            data: message.fileData.base64,
+            mimeType: message.fileData.mimeType,
+          }
+        });
+      }
+      return {
+        role: message.sender === 'user' ? 'user' : 'model',
+        parts,
+      };
+    });
+};
 
 const App: React.FC = () => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [isDarkMode, setIsDarkMode] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
+  const [allChatsHistory, setAllChatsHistory] = useState<Record<string, Message[]>>({});
+  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  
   const chatRef = useRef<Chat | null>(null);
   
   const hasStarted = messages.length > 0;
@@ -36,47 +64,90 @@ const App: React.FC = () => {
     }
   }, [isDarkMode]);
 
+  // Load from localStorage on initial mount
   useEffect(() => {
-    const initChat = () => {
-      const ai = new GoogleGenAI({ apiKey: process.env.API_KEY! });
-      chatRef.current = ai.chats.create({
-        model: 'gemini-2.5-flash',
-        history: [], // Start with an empty history
-        config: {
-          systemInstruction: 'You are a helpful and minimalist AI assistant. When providing mathematical formulas, use KaTeX syntax. For inline math, wrap the formula in single dollar signs (e.g., `$E=mc^2$`). For block-level math, wrap it in double dollar signs (e.g., `$$\\int x^2 dx$$`).',
-        }
-      });
-    };
-    initChat();
+    try {
+      const savedSessions = localStorage.getItem(LOCAL_STORAGE_SESSIONS_KEY);
+      const savedHistory = localStorage.getItem(LOCAL_STORAGE_HISTORY_KEY);
+
+      if (savedSessions) {
+        const sessions = JSON.parse(savedSessions).map((s: ChatSession) => ({
+          ...s,
+          timestamp: new Date(s.timestamp), // Re-hydrate Date objects
+        }));
+        setChatSessions(sessions);
+      }
+      if (savedHistory) {
+        setAllChatsHistory(JSON.parse(savedHistory));
+      }
+    } catch (error) {
+      console.error("Failed to load data from localStorage", error);
+    }
   }, []);
+
+  // Save to localStorage whenever sessions or history change
+  useEffect(() => {
+    try {
+      localStorage.setItem(LOCAL_STORAGE_SESSIONS_KEY, JSON.stringify(chatSessions));
+      localStorage.setItem(LOCAL_STORAGE_HISTORY_KEY, JSON.stringify(allChatsHistory));
+    } catch (error) {
+      console.error("Failed to save data to localStorage", error);
+    }
+  }, [chatSessions, allChatsHistory]);
+
+  // Effect to handle active chat change
+  useEffect(() => {
+    const currentHistory = activeChatId ? allChatsHistory[activeChatId] : [];
+    setMessages(currentHistory || []);
+    
+    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY! });
+    chatRef.current = ai.chats.create({
+      model: 'gemini-2.5-flash',
+      history: buildApiHistory(currentHistory || []),
+      config: {
+        systemInstruction: 'You are a helpful and minimalist AI assistant. When providing mathematical formulas, use KaTeX syntax. For inline math, wrap the formula in single dollar signs (e.g., `$E=mc^2$`). For block-level math, wrap it in double dollar signs (e.g., `$$\\int x^2 dx$$`).',
+      }
+    });
+  }, [activeChatId, allChatsHistory]);
 
   const handleSendMessage = async (text: string, file: File | null = null) => {
     if ((!text.trim() && !file) || isLoading) return;
 
     let userMessage: Message;
     const messageParts: Part[] = [{ text }];
+    const messageId = crypto.randomUUID();
 
     if (file) {
       const base64Data = await fileToBase64(file);
       const filePreviewUrl = URL.createObjectURL(file);
       userMessage = {
-        id: Date.now(),
+        id: messageId,
         text,
         sender: 'user',
         filePreviewUrl,
         fileData: {
           base64: base64Data,
           mimeType: file.type,
+          fileName: file.name,
         },
       };
       messageParts.unshift({
         inlineData: { data: base64Data, mimeType: file.type },
       });
     } else {
-      userMessage = { id: Date.now(), text, sender: 'user' };
+      userMessage = { id: messageId, text, sender: 'user' };
     }
 
-    setMessages(prev => [...prev, userMessage]);
+    let currentChatId = activeChatId;
+    const isNewChat = !currentChatId;
+
+    if (isNewChat) {
+        currentChatId = crypto.randomUUID();
+        setActiveChatId(currentChatId);
+    }
+
+    const updatedMessages = [...(allChatsHistory[currentChatId!] || []), userMessage];
+    setMessages(updatedMessages); // Update UI immediately
     setIsLoading(true);
 
     try {
@@ -87,31 +158,44 @@ const App: React.FC = () => {
       const stream = await chatRef.current.sendMessageStream({ message: messageParts });
 
       let aiResponseText = '';
-      let firstChunk = true;
-      const aiMessageId = Date.now() + 1;
+      const aiMessageId = crypto.randomUUID();
 
       for await (const chunk of stream) {
         aiResponseText += chunk.text;
-        if (firstChunk) {
-          const aiMessage: Message = {
-            id: aiMessageId,
-            text: aiResponseText,
-            sender: 'ai',
-          };
-          setMessages(prev => [...prev, aiMessage]);
-          firstChunk = false;
-        } else {
-          setMessages(prev =>
-            prev.map(msg =>
-              msg.id === aiMessageId ? { ...msg, text: aiResponseText } : msg
-            )
-          );
-        }
+        setMessages(prevMsgs => {
+            const existingAiMsgIndex = prevMsgs.findIndex(msg => msg.id === aiMessageId);
+            if (existingAiMsgIndex !== -1) {
+                const newMsgs = [...prevMsgs];
+                newMsgs[existingAiMsgIndex] = { ...newMsgs[existingAiMsgIndex], text: aiResponseText };
+                return newMsgs;
+            } else {
+                return [...prevMsgs, { id: aiMessageId, text: aiResponseText, sender: 'ai' }];
+            }
+        });
       }
+      
+      const finalAiMessage: Message = { id: aiMessageId, text: aiResponseText, sender: 'ai' };
+      const finalMessagesForChat = [...updatedMessages, finalAiMessage];
+      setAllChatsHistory(prev => ({ ...prev, [currentChatId!]: finalMessagesForChat }));
+
+      setChatSessions(prevSessions => {
+        const existingSession = prevSessions.find(s => s.id === currentChatId!);
+        const newTitle = text.substring(0, 40) + (text.length > 40 ? '...' : '');
+
+        const updatedSession: ChatSession = {
+            id: currentChatId!,
+            title: isNewChat ? newTitle : existingSession!.title,
+            lastMessage: text,
+            timestamp: new Date(),
+        };
+        const otherSessions = prevSessions.filter(s => s.id !== currentChatId!);
+        return [updatedSession, ...otherSessions];
+      });
+
     } catch (error) {
       console.error('Error sending message:', error);
       const errorMessage: Message = {
-        id: Date.now() + 1,
+        id: crypto.randomUUID(),
         text: 'Sorry, an error occurred while fetching the response. Please try again.',
         sender: 'ai',
       };
@@ -122,12 +206,14 @@ const App: React.FC = () => {
   };
   
   const handleRegenerateResponse = async () => {
-    if (isLoading) return;
+    if (isLoading || !activeChatId) return;
+
+    const currentMessages = allChatsHistory[activeChatId];
+    if (!currentMessages || currentMessages.length === 0) return;
   
-    // Fix: Replace findLastIndex with a loop for wider compatibility.
     let lastUserMessageIndex = -1;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].sender === 'user') {
+    for (let i = currentMessages.length - 1; i >= 0; i--) {
+      if (currentMessages[i].sender === 'user') {
         lastUserMessageIndex = i;
         break;
       }
@@ -135,32 +221,14 @@ const App: React.FC = () => {
     
     if (lastUserMessageIndex === -1) return;
   
-    const lastUserMessage = messages[lastUserMessageIndex];
-    const historyUpToPrompt = messages.slice(0, lastUserMessageIndex);
+    const lastUserMessage = currentMessages[lastUserMessageIndex];
+    const historyUpToPrompt = currentMessages.slice(0, lastUserMessageIndex);
   
-    setMessages(historyUpToPrompt.concat(lastUserMessage));
+    const newUiMessages = [...historyUpToPrompt, lastUserMessage];
+    setMessages(newUiMessages);
     setIsLoading(true);
   
     try {
-      const buildApiHistory = (msgs: Message[]): Content[] => {
-        return msgs.map(message => {
-          const parts: Part[] = [];
-          if (message.text) parts.push({ text: message.text });
-          if (message.fileData) {
-            parts.unshift({
-              inlineData: {
-                data: message.fileData.base64,
-                mimeType: message.fileData.mimeType,
-              }
-            });
-          }
-          return {
-            role: message.sender === 'user' ? 'user' : 'model',
-            parts,
-          };
-        });
-      };
-  
       const apiHistory = buildApiHistory(historyUpToPrompt);
       const ai = new GoogleGenAI({ apiKey: process.env.API_KEY! });
       chatRef.current = ai.chats.create({
@@ -184,23 +252,40 @@ const App: React.FC = () => {
       const stream = await chatRef.current.sendMessageStream({ message: messageParts });
   
       let aiResponseText = '';
-      let firstChunk = true;
-      const aiMessageId = Date.now() + 1;
+      const aiMessageId = crypto.randomUUID();
   
       for await (const chunk of stream) {
         aiResponseText += chunk.text;
-        if (firstChunk) {
-          const aiMessage: Message = { id: aiMessageId, text: aiResponseText, sender: 'ai' };
-          setMessages(prev => [...prev, aiMessage]);
-          firstChunk = false;
-        } else {
-          setMessages(prev => prev.map(msg => msg.id === aiMessageId ? { ...msg, text: aiResponseText } : msg));
-        }
+        setMessages(prevMsgs => {
+            const existingAiMsgIndex = prevMsgs.findIndex(msg => msg.id === aiMessageId);
+            if (existingAiMsgIndex !== -1) {
+                const newMsgs = [...prevMsgs];
+                newMsgs[existingAiMsgIndex].text = aiResponseText;
+                return newMsgs;
+            } else {
+                return [...prevMsgs, { id: aiMessageId, text: aiResponseText, sender: 'ai' }];
+            }
+        });
       }
+
+      const finalAiMessage: Message = { id: aiMessageId, text: aiResponseText, sender: 'ai' };
+      const finalMessagesForChat = [...newUiMessages, finalAiMessage];
+
+      setAllChatsHistory(prev => ({ ...prev, [activeChatId]: finalMessagesForChat }));
+      setChatSessions(prevSessions => {
+          const updatedSession = { 
+              ...prevSessions.find(s => s.id === activeChatId)!,
+              lastMessage: lastUserMessage.text,
+              timestamp: new Date() 
+          };
+          const otherSessions = prevSessions.filter(s => s.id !== activeChatId);
+          return [updatedSession, ...otherSessions];
+      });
+
     } catch (error) {
       console.error('Error regenerating response:', error);
       const errorMessage: Message = {
-        id: Date.now() + 1,
+        id: crypto.randomUUID(),
         text: 'Sorry, an error occurred while regenerating the response.',
         sender: 'ai',
       };
@@ -213,27 +298,45 @@ const App: React.FC = () => {
 
   return (
     <div className="bg-gray-100 dark:bg-zinc-900 min-h-screen font-sans text-gray-800 dark:text-zinc-200 transition-colors duration-300">
-      <div className="relative flex flex-col h-screen max-w-3xl lg:max-w-4xl xl:max-w-5xl 2xl:max-w-6xl mx-auto px-4 sm:px-6">
-        <Header isDarkMode={isDarkMode} setIsDarkMode={setIsDarkMode} />
-        
-        <div className="flex-grow relative overflow-hidden">
-          {/* Welcome Screen */}
-          <div className={`absolute inset-0 flex flex-col items-center justify-center text-center transition-opacity duration-500 ease-in-out ${hasStarted ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
-            <h1 className="text-4xl font-bold text-gray-900 dark:text-zinc-100 tracking-tight mb-2">{APP_TITLE}</h1>
-            <p className="text-zinc-500 dark:text-zinc-400">Start the conversation below.</p>
-          </div>
-          
-          {/* Chat History */}
-          <ChatHistory 
-            messages={messages} 
-            isLoading={isLoading} 
-            isVisible={hasStarted} 
-            isDarkMode={isDarkMode}
-            onRegenerate={handleRegenerateResponse} 
-          />
-        </div>
+      <div className="flex h-screen w-full">
+        <Sidebar 
+          isOpen={isSidebarOpen} 
+          setIsOpen={setIsSidebarOpen} 
+          chatSessions={chatSessions}
+          activeChatId={activeChatId}
+          onChatSelect={setActiveChatId}
+          onNewChat={() => {
+            setActiveChatId(null);
+          }}
+        />
+        <main className="flex-1 flex flex-col h-screen overflow-hidden">
+            <div className="relative flex flex-col h-full max-w-3xl lg:max-w-4xl xl:max-w-5xl 2xl:max-w-6xl mx-auto px-4 sm:px-6 w-full">
+                <Header 
+                    isDarkMode={isDarkMode} 
+                    setIsDarkMode={setIsDarkMode} 
+                    onMenuClick={() => setIsSidebarOpen(true)}
+                />
+                
+                <div className="flex-grow relative overflow-hidden">
+                {/* Welcome Screen */}
+                <div className={`absolute inset-0 flex flex-col items-center justify-center text-center transition-opacity duration-500 ease-in-out ${hasStarted || activeChatId ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
+                    <h1 className="text-4xl font-bold text-gray-900 dark:text-zinc-100 tracking-tight mb-2">{APP_TITLE}</h1>
+                    <p className="text-zinc-500 dark:text-zinc-400">Start the conversation below.</p>
+                </div>
+                
+                {/* Chat History */}
+                <ChatHistory 
+                    messages={messages} 
+                    isLoading={isLoading} 
+                    isVisible={hasStarted || !!activeChatId} 
+                    isDarkMode={isDarkMode}
+                    onRegenerate={handleRegenerateResponse} 
+                />
+                </div>
 
-        <MessageInput onSendMessage={handleSendMessage} isLoading={isLoading} />
+                <MessageInput onSendMessage={handleSendMessage} isLoading={isLoading} />
+            </div>
+        </main>
       </div>
     </div>
   );

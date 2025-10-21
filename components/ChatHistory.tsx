@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { Message } from '../types';
 import { STYLING } from '../constants';
 import { AnimatedMessage } from './AnimatedMessage';
-import { CheckIcon, CopyIcon, RefreshIcon } from './Icons';
+import { CheckIcon, CopyIcon, RefreshIcon, FileIcon } from './Icons';
 
 interface ChatHistoryProps {
   messages: Message[];
@@ -14,9 +14,9 @@ interface ChatHistoryProps {
 
 export const ChatHistory: React.FC<ChatHistoryProps> = ({ messages, isLoading, isVisible, isDarkMode, onRegenerate }) => {
   const endOfMessagesRef = useRef<HTMLDivElement>(null);
-  const [copiedMessageId, setCopiedMessageId] = useState<number | null>(null);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
 
-  const handleCopy = (text: string, id: number) => {
+  const handleCopy = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
     setCopiedMessageId(id);
     setTimeout(() => {
@@ -45,8 +45,19 @@ export const ChatHistory: React.FC<ChatHistoryProps> = ({ messages, isLoading, i
             <div className={`max-w-md lg:max-w-lg ${message.sender === 'ai' ? 'w-full' : ''}`}>
               {message.sender === 'user' ? (
                 <div className={`p-4 bg-gray-200 dark:bg-zinc-800 text-gray-900 dark:text-zinc-100 ${STYLING.borderRadiusLarge} shadow-md`}>
-                  {message.filePreviewUrl && message.fileData?.mimeType.startsWith('image/') && (
-                    <img src={message.filePreviewUrl} alt="Attachment" className="mb-2 rounded-lg max-h-72 w-auto" />
+                  {message.fileData && (
+                    <div className="mb-2">
+                      {message.fileData.mimeType.startsWith('image/') ? (
+                        <img src={message.filePreviewUrl} alt="Attachment" className="rounded-lg max-h-72 w-auto" />
+                      ) : (
+                        <div className="p-3 bg-gray-100 dark:bg-zinc-700 rounded-xl flex items-center gap-3">
+                          <div className="w-10 h-10 flex-shrink-0 flex items-center justify-center bg-gray-200 dark:bg-zinc-600 rounded-lg">
+                            <FileIcon />
+                          </div>
+                          <span className="text-sm font-medium text-gray-700 dark:text-zinc-200 truncate">{message.fileData.fileName}</span>
+                        </div>
+                      )}
+                    </div>
                   )}
                   {message.text && <p className="text-base leading-relaxed">{message.text}</p>}
                 </div>
