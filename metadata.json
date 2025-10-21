@@ -1,0 +1,5 @@
+{
+  "name": "Minimalist AI Chat",
+  "description": "A minimalist, design-focused AI chatbot interface. It features a clean, greyscale aesthetic, dark mode, and a unique message display where only user prompts are enclosed in bubbles, reducing visual clutter.",
+  "requestFramePermissions": []
+}
