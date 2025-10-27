@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { ChatSession } from '../types';
 import { PlusCircleIcon, SearchIcon, UserIcon, LogOutIcon, XIcon } from './Icons';
 import { APP_TITLE } from '../constants';
+import { useAuth } from '../contexts/AuthContext';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -38,6 +39,7 @@ const ChatListItem: React.FC<{ session: ChatSession; isActive: boolean; onClick:
 
 export const Sidebar: React.FC<SidebarProps> = ({ isOpen, setIsOpen, chatSessions, activeChatId, onChatSelect, onNewChat }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const { userProfile, accessToken, clearAuthData } = useAuth();
 
   const filteredSessions = chatSessions.filter(session => 
     session.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -79,7 +81,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, setIsOpen, chatSession
                     />
                 </div>
             </div>
-
             {/* Chat List */}
             <nav className="flex-grow overflow-y-auto -mr-2 pr-2 space-y-1.5">
                 {filteredSessions.map(session => (
@@ -97,15 +98,31 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, setIsOpen, chatSession
 
             {/* Sidebar Footer (Profile) */}
             <div className="flex-shrink-0 pt-4 border-t border-gray-200 dark:border-zinc-700/50">
-                <button className="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-gray-200 dark:hover:bg-zinc-700/50 transition-colors duration-200">
-                    <div className="w-10 h-10 rounded-full bg-gray-300 dark:bg-zinc-700 flex items-center justify-center">
-                        <UserIcon />
-                    </div>
-                    <div className="text-left">
-                        <p className="font-semibold text-sm text-gray-900 dark:text-zinc-100">Sign In</p>
-                        <p className="text-xs text-zinc-500 dark:text-zinc-400">Sync your chat history</p>
-                    </div>
-                </button>
+                {accessToken ? (
+                    <button onClick={clearAuthData} className="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-gray-200 dark:hover:bg-zinc-700/50 transition-colors duration-200">
+                        {userProfile?.picture ? (
+                            <img src={userProfile.picture} alt="Profile" className="w-10 h-10 rounded-full" />
+                        ) : (
+                            <div className="w-10 h-10 rounded-full bg-gray-300 dark:bg-zinc-700 flex items-center justify-center">
+                                <UserIcon />
+                            </div>
+                        )}
+                        <div className="text-left">
+                            <p className="font-semibold text-sm text-gray-900 dark:text-zinc-100">{userProfile?.name || 'Signed In'}</p>
+                            <p className="text-xs text-zinc-500 dark:text-zinc-400">Sign out</p>
+                        </div>
+                    </button>
+                ) : (
+                    <button className="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-gray-200 dark:hover:bg-zinc-700/50 transition-colors duration-200">
+                        <div className="w-10 h-10 rounded-full bg-gray-300 dark:bg-zinc-700 flex items-center justify-center">
+                            <UserIcon />
+                        </div>
+                        <div className="text-left">
+                            <p className="font-semibold text-sm text-gray-900 dark:text-zinc-100">Sign In</p>
+                            <p className="text-xs text-zinc-500 dark:text-zinc-400">Sync your chat history</p>
+                        </div>
+                    </button>
+                )}
             </div>
         </aside>
     </>

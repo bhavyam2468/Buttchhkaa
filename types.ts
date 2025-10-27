@@ -18,3 +18,13 @@ export interface ChatSession {
     lastMessage: string;
     timestamp: Date;
 }
+
+export interface ChatMetadata {
+    chats: {
+        id: string;
+        fileId: string;
+        title: string;
+        last_message: string;
+        last_updated_at: string;
+    }[];
+}

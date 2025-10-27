@@ -8,6 +8,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script async defer src="https://apis.google.com/js/api.js"></script>
     <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css" integrity="sha384-n8MVd4RsNIU0KOVEMeaMurHVRFAaEVOVk/apvMRB/ssVQNUxksMCaYqLBPlznUcm" crossorigin="anonymous">
     <script>
@@ -28,6 +30,14 @@
     <style>
       body {
         font-family: 'Inter', sans-serif;
+      }
+      /* Fix for Chrome's overlay address bar */
+      html {
+        height: 100%;
+      }
+      body {
+        min-height: 100vh; /* Fallback for browsers that don't support dvh */
+        min-height: 100dvh;
       }
       /* Custom styles to fix KaTeX rendering within Tailwind's prose */
       .prose .katex {
@@ -107,5 +117,20 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/index.tsx"></script>
+    <script>
+      // This script addresses the "100vh" issue on mobile browsers where the
+      // address bar can obscure content or cause unwanted scrolling.
+      // It sets a CSS custom property "--vh" to the actual viewport height.
+      function setVhProperty() {
+        let vh = window.innerHeight * 0.01;
+        document.documentElement.style.setProperty('--vh', `${vh}px`);
+      }
+
+      // Set the property on load and resize
+      window.addEventListener('load', setVhProperty);
+      window.addEventListener('resize', setVhProperty);
+      // Also set it initially
+      setVhProperty();
+    </script>
   </body>
 </html>
